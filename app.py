@@ -17,7 +17,7 @@ from sklearn.preprocessing import StandardScaler
 
 st.set_page_config(page_title="Analisis Bitcoin", layout="wide")
 FOLDER = Path(__file__).parent
-NAMA_FILE = ["btcusd_1-min_data.csv", "btcusd_1-min_data.csv.gz", "btcusd_1-min_data.csv.zip"]
+NAMA_FILE = ["btc_harian.csv", "btcusd_1-min_data.csv", "btcusd_1-min_data.csv.gz", "btcusd_1-min_data.csv.zip"]
 FITUR = {"ret_1": "Return 1 hari", "ret_7": "Return 7 hari", "ret_30": "Return 30 hari",
          "gap_ma7": "Jarak ke MA7", "gap_ma30": "Jarak ke MA30", "gap_ma200": "Jarak ke MA200",
          "vol_30": "Volatilitas 30 hari", "rentang": "Rentang harian (High-Low)",
@@ -40,7 +40,7 @@ def muat_harian(path, mtime):
     d = pd.concat(potongan).groupby(level=0).agg(
         {"open": "first", "high": "max", "low": "min", "close": "last",
          "volume": "sum", "menit": "sum"}).sort_index()
-    if d["menit"].iloc[-1] < 1400:      # hari terakhir belum lengkap
+    if d["menit"].max() > 1 and d["menit"].iloc[-1] < 1400:  # hari terakhir belum lengkap
         d = d.iloc[:-1]
     return d
 
