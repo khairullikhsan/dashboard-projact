@@ -17,7 +17,7 @@ from sklearn.preprocessing import StandardScaler
 
 st.set_page_config(page_title="Analisis Bitcoin", layout="wide")
 FOLDER = Path(__file__).parent
-NAMA_FILE = ["btc_harian.csv", "btcusd_1-min_data.csv", "btcusd_1-min_data.csv.gz", "btcusd_1-min_data.csv.zip"]
+NAMA_FILE = ["BTC-EUR.csv"]
 FITUR = {"ret_1": "Return 1 hari", "ret_7": "Return 7 hari", "ret_30": "Return 30 hari",
          "gap_ma7": "Jarak ke MA7", "gap_ma30": "Jarak ke MA30", "gap_ma200": "Jarak ke MA200",
          "vol_30": "Volatilitas 30 hari", "rentang": "Rentang harian (High-Low)",
@@ -25,24 +25,14 @@ FITUR = {"ret_1": "Return 1 hari", "ret_7": "Return 7 hari", "ret_30": "Return 3
 
 
 # ---------- DATA ----------
-@st.cache_data(show_spinner="Membaca data per menit (sekali saja, bisa 1 menit)...")
+@st.cache_data(show_spinner="Membaca data...")
 def muat_harian(path, mtime):
-    """Membaca CSV per menit secara bertahap lalu meringkasnya menjadi data harian."""
-    potongan = []
-    for c in pd.read_csv(path, chunksize=1_000_000):
-        c.columns = c.columns.str.lower()
-        c = c.apply(pd.to_numeric, errors="coerce").dropna(subset=["timestamp", "close"])
-        c = c.sort_values("timestamp")
-        c["tanggal"] = pd.to_datetime(c["timestamp"], unit="s").dt.floor("D")
-        potongan.append(c.groupby("tanggal").agg(
-            open=("open", "first"), high=("high", "max"), low=("low", "min"),
-            close=("close", "last"), volume=("volume", "sum"), menit=("close", "size")))
-    d = pd.concat(potongan).groupby(level=0).agg(
-        {"open": "first", "high": "max", "low": "min", "close": "last",
-         "volume": "sum", "menit": "sum"}).sort_index()
-    if d["menit"].max() > 1 and d["menit"].iloc[-1] < 1400:  # hari terakhir belum lengkap
-        d = d.iloc[:-1]
-    return d
+    """Membaca data harian BTC-EUR (Date, Open, High, Low, Close, Adj Close, Volume)."""
+    d = pd.read_csv(path)
+    d.columns = d.columns.str.lower()
+    d["tanggal"] = pd.to_datetime(d["date"])
+    d = d.set_index("tanggal").sort_index()
+    return d[["open", "high", "low", "close", "volume"]].apply(pd.to_numeric, errors="coerce").dropna()
 
 
 def tambah_fitur(d):
@@ -100,8 +90,8 @@ def latih(d, h, porsi_uji):
             np.sign(p) == np.sign(uji["target"])) * 100
         mape = np.mean(np.abs(harga[nama] / aktual - 1)) * 100
         baris.append({"Model": nama,
-                      "MAE (USD)": mean_absolute_error(aktual, harga[nama]),
-                      "RMSE (USD)": np.sqrt(mean_squared_error(aktual, harga[nama])),
+                      "MAE (EUR)": mean_absolute_error(aktual, harga[nama]),
+                      "RMSE (EUR)": np.sqrt(mean_squared_error(aktual, harga[nama])),
                       "MAPE (%)": mape, "Akurasi harga (100-MAPE, %)": 100 - mape,
                       "R2 harga": r2_score(aktual, harga[nama]),
                       "R2 return": r2_score(uji["target"], p),
@@ -119,7 +109,7 @@ def sinyal(d):
     x = d.iloc[-1]
     s = []
     s.append(("Tren jangka panjang", "naik" if x.close > x.ma200 else "turun",
-              f"harga {'di atas' if x.close > x.ma200 else 'di bawah'} MA200 (${x.ma200:,.0f})"))
+              f"harga {'di atas' if x.close > x.ma200 else 'di bawah'} MA200 (€{x.ma200:,.0f})"))
     s.append(("Tren jangka pendek", "naik" if x.ma7 > x.ma30 else "turun",
               f"MA7 {'di atas' if x.ma7 > x.ma30 else 'di bawah'} MA30"))
     kond = "jenuh beli" if x.rsi > 70 else "jenuh jual" if x.rsi < 30 else "netral"
@@ -159,8 +149,8 @@ def jawab(tanya, d):
         if tgl not in d.index:
             return "Tanggal itu tidak ada di data yang sedang dipilih."
         x = d.loc[tgl]
-        return (f"Pada {tgl:%d-%m-%Y}: buka ${x.open:,.2f}, tertinggi ${x.high:,.2f}, "
-                f"terendah ${x.low:,.2f}, tutup ${x.close:,.2f}, volume {x.volume:,.0f} BTC.")
+        return (f"Pada {tgl:%d-%m-%Y}: buka €{x.open:,.2f}, tertinggi €{x.high:,.2f}, "
+                f"terendah €{x.low:,.2f}, tutup €{x.close:,.2f}, volume €{x.volume:,.0f}.")
     th = re.search(r"\b(20\d\d)\b", t)
     sub, ket = d, "periode terpilih"
     if th:
@@ -173,41 +163,41 @@ def jawab(tanya, d):
     if re.search(r"prediksi|ramal|perkiraan|besok|depan", t):
         h = 30 if "bulan" in t or "30" in t else 7 if "minggu" in t or "7" in t else 1
         _, ev, depan, _, _ = latih(d, h, 0.2)
-        nama = ev["MAE (USD)"].idxmin()
+        nama = ev["MAE (EUR)"].idxmin()
         p = d["close"].iloc[-1] * np.exp(depan[nama])
-        return (f"Perkiraan {h} hari setelah {d.index[-1]:%d-%m-%Y}: ${p:,.0f} "
+        return (f"Perkiraan {h} hari setelah {d.index[-1]:%d-%m-%Y}: €{p:,.0f} "
                 f"(model {nama}, MAPE uji {ev.loc[nama, 'MAPE (%)']:.2f}%). Ini estimasi, bukan kepastian.")
     if re.search(r"tertinggi|termahal|maksimum", t):
-        return f"Harga tertinggi {ket}: ${sub.high.max():,.2f} pada {sub.high.idxmax():%d-%m-%Y}."
+        return f"Harga tertinggi {ket}: €{sub.high.max():,.2f} pada {sub.high.idxmax():%d-%m-%Y}."
     if re.search(r"terendah|termurah|minimum", t):
-        return f"Harga terendah {ket}: ${sub.low.min():,.2f} pada {sub.low.idxmin():%d-%m-%Y}."
+        return f"Harga terendah {ket}: €{sub.low.min():,.2f} pada {sub.low.idxmin():%d-%m-%Y}."
     if re.search(r"rata", t):
-        return f"Rata-rata harga penutupan {ket}: ${sub.close.mean():,.2f}."
+        return f"Rata-rata harga penutupan {ket}: €{sub.close.mean():,.2f}."
     if re.search(r"volatil|risiko", t):
         return f"Volatilitas harian {ket}: {sub['return'].std() * 100:.2f}%."
     if re.search(r"volume", t):
-        return f"Total volume {ket}: {sub.volume.sum():,.0f} BTC."
+        return f"Total volume {ket}: €{sub.volume.sum():,.0f}."
     if re.search(r"naik|turun|return|kinerja|tren", t):
         ubah = (sub.close.iloc[-1] / sub.close.iloc[0] - 1) * 100
-        return f"Perubahan harga {ket}: {ubah:+.1f}% (${sub.close.iloc[0]:,.2f} ke ${sub.close.iloc[-1]:,.2f})."
+        return f"Perubahan harga {ket}: {ubah:+.1f}% (€{sub.close.iloc[0]:,.2f} ke €{sub.close.iloc[-1]:,.2f})."
     if re.search(r"harga|terakhir|sekarang", t):
-        return f"Harga penutupan terakhir: ${d.close.iloc[-1]:,.2f} ({d.index[-1]:%d-%m-%Y})."
-    return ("Saya belum paham. Coba: 'harga tertinggi 2021', 'harga 17 Agustus 2024', "
-            "'rata-rata harga 2023', 'prediksi minggu depan', atau 'apa rekomendasinya?'")
+        return f"Harga penutupan terakhir: €{d.close.iloc[-1]:,.2f} ({d.index[-1]:%d-%m-%Y})."
+    return ("Saya belum paham. Coba: 'harga tertinggi 2017', 'harga 17 Agustus 2019', "
+            "'rata-rata harga 2018', 'prediksi minggu depan', atau 'apa rekomendasinya?'")
 
 
 # ---------- TAMPILAN ----------
 st.title("Analisis dan Prediksi Harga Bitcoin (BTC)")
-st.caption("Muhammad Khairul Ikhsan | Data historis BTC/USD interval 1 menit")
+st.caption("Muhammad Khairul Ikhsan | Data historis harian BTC/EUR")
 
 path = next((FOLDER / n for n in NAMA_FILE if (FOLDER / n).exists()), None)
 if path is None:
-    st.error(f"File data belum ada. Letakkan btcusd_1-min_data.csv di folder: {FOLDER}")
+    st.error(f"File data belum ada. Letakkan BTC-EUR.csv di folder: {FOLDER}")
     st.stop()
 
 semua = tambah_fitur(muat_harian(str(path), path.stat().st_mtime))
 awal, akhir = semua.index[0].date(), semua.index[-1].date()
-mulai_def = max(awal, pd.Timestamp("2017-01-01").date())
+mulai_def = awal
 if mulai_def >= akhir:
     mulai_def = awal
 st.sidebar.header("Filter")
@@ -225,17 +215,17 @@ t1, t2, t3, t4 = st.tabs(["1. Deskriptif", "2. Diagnostik", "3. Prediktif", "4. 
 with t1:
     x = d.iloc[-1]
     k = st.columns(5)
-    k[0].metric("Harga terakhir", f"${x.close:,.0f}", f"{x['return'] * 100:+.2f}% harian")
+    k[0].metric("Harga terakhir", f"€{x.close:,.0f}", f"{x['return'] * 100:+.2f}% harian")
     k[1].metric("Perubahan 30 hari", f"{(x.close / d.close.iloc[-31] - 1) * 100:+.1f}%")
-    k[2].metric("Harga tertinggi", f"${d.high.max():,.0f}")
+    k[2].metric("Harga tertinggi", f"€{d.high.max():,.0f}")
     k[3].metric("Volatilitas tahunan", f"{d['return'].std() * np.sqrt(365) * 100:.0f}%")
-    k[4].metric("Rata-rata volume/hari", f"{d.volume.mean():,.0f} BTC")
+    k[4].metric("Rata-rata volume/hari", f"€{d.volume.mean() / 1e9:,.2f} miliar")
 
     log = st.toggle("Skala logaritmik")
     fig = px.line(d, y=["close", "ma30", "ma200"], log_y=log, title="Harga penutupan, MA30, MA200")
-    st.plotly_chart(fig.update_layout(xaxis_title="", yaxis_title="USD", legend_title=""))
-    st.plotly_chart(px.bar(d.resample("W").volume.sum(), title="Volume mingguan (BTC)")
-                    .update_layout(showlegend=False, xaxis_title="", yaxis_title="BTC"))
+    st.plotly_chart(fig.update_layout(xaxis_title="", yaxis_title="EUR", legend_title=""))
+    st.plotly_chart(px.bar(d.resample("W").volume.sum(), title="Volume mingguan (EUR)")
+                    .update_layout(showlegend=False, xaxis_title="", yaxis_title="EUR"))
 
     tahun = d.groupby(d.index.year).agg(
         awal=("close", "first"), akhir=("close", "last"), rata_rata=("close", "mean"),
@@ -288,7 +278,7 @@ with t2:
 
     st.subheader("10 hari dengan perubahan paling ekstrem")
     top = g.nlargest(10, "gerak")[["close", "return", "volume_rel", "rentang"]]
-    st.dataframe(top.style.format({"close": "${:,.0f}", "return": "{:+.1%}",
+    st.dataframe(top.style.format({"close": "€{:,.0f}", "return": "{:+.1%}",
                                    "volume_rel": "{:.1f}x", "rentang": "{:.1%}"}))
     vol_g = g.groupby("Kelompok volume", observed=True).gerak.mean()
     kondisi = g.groupby("Kondisi pasar").gerak.mean()
@@ -312,16 +302,16 @@ with t3:
                 "indikator teknikal. Data dibagi berurutan menurut waktu (latih = masa lalu, uji = periode terbaru). "
                 "Pembanding (*baseline*) menganggap harga tidak berubah.")
     st.dataframe(ev.style.format("{:,.3f}", na_rep="-"))
-    terbaik = ev["MAE (USD)"].idxmin()
+    terbaik = ev["MAE (EUR)"].idxmin()
     if terbaik.startswith("Baseline"):
         st.warning("Tidak ada model yang lebih akurat daripada baseline. Akurasi harga yang tinggi berasal "
                    "dari harga yang berdekatan antarhari, bukan dari kemampuan menebak arah.")
     else:
         st.success(f"{terbaik} memiliki MAE terkecil, selisih "
-                   f"{(1 - ev.loc[terbaik, 'MAE (USD)'] / ev.iloc[0]['MAE (USD)']) * 100:.1f}% dari baseline.")
+                   f"{(1 - ev.loc[terbaik, 'MAE (EUR)'] / ev.iloc[0]['MAE (EUR)']) * 100:.1f}% dari baseline.")
     pilih = st.selectbox("Model yang ditampilkan", list(ev.index), index=2)
     fig = px.line(harga[["Aktual", pilih]], title=f"Data uji: aktual vs prediksi {h} hari sebelumnya")
-    st.plotly_chart(fig.update_layout(xaxis_title="", yaxis_title="USD", legend_title=""))
+    st.plotly_chart(fig.update_layout(xaxis_title="", yaxis_title="EUR", legend_title=""))
 
     kini, tgl = d.close.iloc[-1], d.index[-1]
     tujuan = tgl + pd.Timedelta(days=h)
@@ -330,9 +320,9 @@ with t3:
     f = go.Figure(go.Scatter(x=d.index[-120:], y=d.close.iloc[-120:], name="Aktual"))
     f.add_scatter(x=[tgl, tujuan], y=[kini, p], name="Prediksi", line=dict(dash="dash"))
     f.add_scatter(x=[tujuan, tujuan], y=[bawah, atas], name="Rentang 80%", mode="lines+markers")
-    st.plotly_chart(f.update_layout(title="Prediksi ke depan", yaxis_title="USD"))
-    st.metric(f"Perkiraan harga {tujuan:%d-%m-%Y}", f"${p:,.0f}", f"{(p / kini - 1) * 100:+.2f}%")
-    st.caption(f"Rentang 80% berdasarkan sebaran galat data uji: ${bawah:,.0f} - ${atas:,.0f}")
+    st.plotly_chart(f.update_layout(title="Prediksi ke depan", yaxis_title="EUR"))
+    st.metric(f"Perkiraan harga {tujuan:%d-%m-%Y}", f"€{p:,.0f}", f"{(p / kini - 1) * 100:+.2f}%")
+    st.caption(f"Rentang 80% berdasarkan sebaran galat data uji: €{bawah:,.0f} - €{atas:,.0f}")
     st.plotly_chart(px.bar(penting, orientation="h", title="Variabel terpenting (Random Forest)")
                     .update_layout(showlegend=False, xaxis_title="Tingkat kepentingan", yaxis_title=""))
 
@@ -346,7 +336,7 @@ with t4:
     st.caption("Untuk keperluan akademik, bukan nasihat keuangan.")
     st.subheader("Tanya data (chatbot bahasa Indonesia)")
     with st.form("tanya", clear_on_submit=True):
-        q = st.text_input("Pertanyaan", placeholder="contoh: harga tertinggi tahun 2021")
+        q = st.text_input("Pertanyaan", placeholder="contoh: harga tertinggi tahun 2017")
         kirim = st.form_submit_button("Tanya")
     riwayat = st.session_state.setdefault("chat", [])
     if kirim and q.strip():
